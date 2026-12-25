@@ -139,6 +139,11 @@ def _make_chat_response(content: dict | str) -> MagicMock:
         # 引数と環境変数の優先 (引数優先)
         ("decisions", "luna", "gpt-6-luna", "luna"),
         ("luna", "llm_score", "gpt-4o-mini", "llm_score"),
+        # bedrock
+        (None, "bedrock", "apac.amazon.nova-lite-v1:0", "bedrock"),
+        (" BEDROCK ", None, "apac.amazon.nova-micro-v1:0", "bedrock"),
+        ("auto", None, "apac.amazon.nova-lite-v1:0", "bedrock"),
+        (None, None, "amazon.nova-micro-v1:0", "bedrock"),
     ],
 )
 def test_detection_mode_resolution(
@@ -428,6 +433,30 @@ def test_luna_mode_warn_pipeline(mocker, tmp_articles_file, mock_openai_client, 
     assert result.article_id == "11-v"
     assert result.category == "勧誘行為"
     assert "[11-v 第11条(v)] [luna] マルチ勧誘行為" in result.reason
+
+
+def test_bedrock_mode_runs_chat_pipeline_without_decisions_api(
+    mocker, tmp_articles_file, mock_openai_client, monkeypatch
+):
+    monkeypatch.setenv("DETECTION_MODE", "bedrock")
+    mock_post = mocker.patch("app_inspect.services.violation_detector.requests.post")
+    mock_openai_client.chat.completions.create.side_effect = [
+        _make_chat_response({"decision": "warn", "candidates": ["11-v", "11-xiii"], "reason": "勧誘疑い"}),
+        _make_chat_response({"article_id": "11-v", "reason": "マルチ勧誘行為"}),
+    ]
+
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="apac.amazon.nova-lite-v1:0",
+        articles_path=tmp_articles_file,
+    )
+    result = detector.detect("ビジネスに興味ある人DMください")
+
+    assert result.is_violation is True
+    assert result.article_id == "11-v"
+    assert result.method == "Bedrock"
+    mock_post.assert_not_called()
+    assert mock_openai_client.chat.completions.create.call_count == 2
 
 
 # luna: 候補に条文一覧に無い ID や重複がある → 除かれる。全部無効なら 11-xvi
