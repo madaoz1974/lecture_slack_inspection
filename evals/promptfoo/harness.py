@@ -221,6 +221,8 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
         calls = list(_tl.calls)
         if res.reason.startswith(ERROR_PREFIX):
             last_err = res.reason[:300]
+            if "ThrottlingException" in last_err or "ServiceUnavailableException" in last_err:
+                time.sleep(RETRY_WAIT_SEC * (attempt + 1))
             continue
         dec = next((c for c in calls if c.get("api") == "decisions" and c.get("status") == 200), {})
         return {"error": None, "is_violation": bool(res.is_violation), "article_id": res.article_id,
