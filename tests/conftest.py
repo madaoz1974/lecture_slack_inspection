@@ -114,7 +114,7 @@ def mock_external_services(mocker):
     mocker.patch("app_inspect.handler.WebClient", return_value=mock_slack_client)
     mocker.patch("app_alert.handler.WebClient", return_value=mock_slack_client)
 
-    mocker.patch("app_inspect.handler.OpenAI", return_value=mock_openai_client)
+    mocker.patch("common.llm_client.OpenAI", return_value=mock_openai_client)
 
     mocker.patch("app_inspect.handler.NotionClient", return_value=mock_notion_client)
     mocker.patch("app_alert.handler.NotionClient", return_value=mock_notion_client)

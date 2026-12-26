@@ -3,6 +3,8 @@
 旧仕様の RAG (関連条文 top_k=3 抽出) と NG ワード即確定経路は廃止済。
 context が十分広いモデルを用いる前提かつ、条文数も少数 (24+α) なので、
 articles.json + extra_articles (WS ローカルルール) を全部 LLM に渡す方式に統一。
+DETECTION_MODE=bedrock は経路 B（_judge_by_chat_pipeline）を Amazon Bedrock で動かす。
+クライアントは common.bedrock_client.BedrockChatClient（chat.completions と同じ呼び方のアダプター）。
 """
 from functools import lru_cache
 import json
@@ -124,7 +126,7 @@ class ViolationDetector:
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -132,6 +134,8 @@ class ViolationDetector:
             judge_model_norm = (self.judge_model or "").strip().lower()
             if judge_model_norm.startswith("gpt-4o-mini"):
                 resolved_mode = "llm_score"
+            elif "nova" in judge_model_norm:
+                resolved_mode = "bedrock"
             else:
                 resolved_mode = "decisions"
             logger.info(
@@ -181,6 +185,9 @@ class ViolationDetector:
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
+        elif self.detection_mode == "bedrock":
+            result = self._judge_by_chat_pipeline(text, articles)
+            method = "Bedrock"
         else:
             result = self._judge_by_llm(text, articles)
             method = "LLM"
