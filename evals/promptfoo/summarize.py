@@ -80,8 +80,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("results", nargs="+", type=Path)
     ap.add_argument("--csv", type=Path, help="言語別の表を CSV にも書く")
+    ap.add_argument("--split-file", type=Path, help="make_split.py が書いた JSON")
+    ap.add_argument("--split", choices=["dev", "test"], help="--split-file のどちらで集計するか")
     a = ap.parse_args()
     runs = load_runs(a.results)
+    if a.split_file and a.split:
+        keep = set(json.loads(a.split_file.read_text(encoding="utf-8"))[a.split])
+        runs = [{k: v for k, v in r.items() if v["vars"]["scenario_id"] in keep} for r in runs]
     first = runs[0]
     st = confusion(first)
 
