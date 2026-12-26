@@ -17,6 +17,7 @@ cdk.out/
 .pytest_cache/
 
 # Eval datasets (managed externally via Google Drive, not Git)
+pjt04_eval_dataset/
 evals/promptfoo/datasets/
 # 評価の結果（投稿の本文を含む）
 evals/promptfoo/output/
