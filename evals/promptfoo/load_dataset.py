@@ -75,9 +75,14 @@ def main() -> int:
     ap.add_argument("dataset", type=Path)
     ap.add_argument("--output", type=Path, default=HERE / "datasets" / "testcases.yaml")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--split-file", type=Path, help="make_split.py が書いた JSON")
+    ap.add_argument("--split", choices=["dev", "test"], help="--split-file のどちらを使うか")
     a = ap.parse_args()
     article_ids = {x["id"] for x in json.loads(ARTICLES.read_text(encoding="utf-8"))["articles"]}
     rows = read_rows(a.dataset)
+    if a.split_file and a.split:
+        keep = set(json.loads(a.split_file.read_text(encoding="utf-8"))[a.split])
+        rows = [r for r in rows if r["scenario_id"] in keep]
     if a.limit:
         rows = rows[: a.limit]
     cases = to_testcases(rows, article_ids)

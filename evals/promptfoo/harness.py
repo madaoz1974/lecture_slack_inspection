@@ -13,6 +13,7 @@ provider.py（promptfoo のプロバイダー）から使う。本番のコー�
   評価では、これを "error" として「違反なし」と混ぜない
 - プロンプトは作業ツリーの版を使う（プロンプトを書き換えて改善を評価できるように）。prompts_from_head=True のときだけ
   HEAD の版を使う（このリポジトリの作業ツリーの judge_violation.txt が壊れていることがあるため。ISS-22）
+- bedrock 方式は BedrockChatClient を使う。再試行は boto3 の adaptive
 """
 from __future__ import annotations
 
@@ -32,7 +33,12 @@ from openai import OpenAI  # noqa: E402
 
 import app_inspect.services.violation_detector as vd  # noqa: E402
 
-MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini"}
+MODELS = {
+    "decisions": "gpt-6-luna",
+    "luna": "gpt-6-luna",
+    "llm_score": "gpt-4o-mini",
+    "bedrock": "apac.amazon.nova-lite-v1:0",
+}
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0
@@ -44,6 +50,11 @@ PRICES = {
     ("chat", "gpt-6-luna"): {"in": 0.10, "cached": 0.01, "out": 0.50},
     ("chat", "gpt-4o-mini"): {"in": 0.15, "cached": 0.075, "out": 0.60},
 }
+# Bedrock（Nova）は https://aws.amazon.com/bedrock/pricing/ の東京リージョン値（experiments/env.md に確認日を記録）
+PRICES.update({
+    ("chat", "apac.amazon.nova-micro-v1:0"): {"in": 0.042, "cached": 0.0105, "out": 0.168},
+    ("chat", "apac.amazon.nova-lite-v1:0"): {"in": 0.072, "cached": 0.018, "out": 0.288},
+})
 
 _tl = threading.local()
 
@@ -160,17 +171,23 @@ def load_api_key() -> str:
     raise RuntimeError("OPENAI_API_KEY（または .env の LLM_API_KEY）がありません")
 
 
-_client = None
+_clients: dict[str, RecordingClient] = {}
 _client_lock = threading.Lock()
 
 
-def get_client(prompts_from_head: bool = False) -> RecordingClient:
-    global _client
+def get_client(prompts_from_head: bool = False, mode: str = "decisions") -> RecordingClient:
+    kind = "bedrock" if mode == "bedrock" else "openai"
     with _client_lock:
-        if _client is None:
+        if kind not in _clients:
             install_patches(prompts_from_head)
-            _client = RecordingClient(OpenAI(api_key=load_api_key(), max_retries=2, timeout=60))
-    return _client
+            if kind == "bedrock":
+                from common.bedrock_client import BedrockChatClient
+
+                real = BedrockChatClient(region_name=os.environ.get("BEDROCK_REGION") or None)
+            else:
+                real = OpenAI(api_key=load_api_key(), max_retries=2, timeout=60)
+            _clients[kind] = RecordingClient(real)
+    return _clients[kind]
 
 
 def cost_of(calls: list[dict]) -> float:
@@ -188,7 +205,7 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
            prompts_from_head: bool = False) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
-    client = get_client(prompts_from_head)
+    client = get_client(prompts_from_head, mode)
     last_err = ""
     calls: list = []
     for attempt in range(retries + 1):
@@ -204,9 +221,12 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
         calls = list(_tl.calls)
         if res.reason.startswith(ERROR_PREFIX):
             last_err = res.reason[:300]
+            if "ThrottlingException" in last_err or "ServiceUnavailableException" in last_err:
+                time.sleep(RETRY_WAIT_SEC * (attempt + 1))
             continue
         dec = next((c for c in calls if c.get("api") == "decisions" and c.get("status") == 200), {})
         return {"error": None, "is_violation": bool(res.is_violation), "article_id": res.article_id,
+                "reason": res.reason[:300],
                 "confidence": res.confidence, "method": res.method, "latency_sec": sec,
                 "attempts": attempt + 1, "p_warn": dec.get("p_warn"), "article_top3": dec.get("article_top3"),
                 "calls": calls, "cost_usd": round(cost_of(calls), 7)}
