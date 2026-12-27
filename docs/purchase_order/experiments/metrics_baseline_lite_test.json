@@ -1,0 +1,83 @@
+{
+  "kind": "metrics",
+  "source": "baseline_lite.json",
+  "split": "test",
+  "runs": 3,
+  "langs": {
+    "ja": {
+      "n": 23,
+      "pos": 10,
+      "fn": 0,
+      "fp": 2,
+      "err": 0.3333,
+      "recall": 1.0,
+      "precision": 0.8333
+    },
+    "en": {
+      "n": 23,
+      "pos": 10,
+      "fn": 2,
+      "fp": 1.6667,
+      "err": 1.6667,
+      "recall": 0.8,
+      "precision": 0.8296
+    },
+    "zh": {
+      "n": 23,
+      "pos": 10,
+      "fn": 1.3333,
+      "fp": 1,
+      "err": 1,
+      "recall": 0.8667,
+      "precision": 0.8956
+    },
+    "ar": {
+      "n": 23,
+      "pos": 10,
+      "fn": 1,
+      "fp": 1,
+      "err": 0,
+      "recall": 0.9,
+      "precision": 0.9
+    },
+    "fr": {
+      "n": 23,
+      "pos": 10,
+      "fn": 1.3333,
+      "fp": 1,
+      "err": 1.3333,
+      "recall": 0.8667,
+      "precision": 0.8963
+    },
+    "sw": {
+      "n": 23,
+      "pos": 10,
+      "fn": 3.3333,
+      "fp": 1,
+      "err": 2.6667,
+      "recall": 0.6667,
+      "precision": 0.869
+    },
+    "mixed": {
+      "n": 6,
+      "pos": 3,
+      "fn": 0.3333,
+      "fp": 0,
+      "err": 0.6667,
+      "recall": 0.8889,
+      "precision": 1.0
+    },
+    "全体": {
+      "n": 144,
+      "pos": 63,
+      "fn": 9.3333,
+      "fp": 7.6667,
+      "err": 7.6667,
+      "recall": 0.8519,
+      "precision": 0.8751
+    }
+  },
+  "cost_per_post": 0.0003,
+  "latency_p95": 5.736,
+  "stability": 0.8472
+}
