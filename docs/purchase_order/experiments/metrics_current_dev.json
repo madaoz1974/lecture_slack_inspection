@@ -1,0 +1,74 @@
+{
+  "kind": "metrics",
+  "source": "exp001_multilingual_dev.json",
+  "split": "dev",
+  "runs": 3,
+  "langs": {
+    "ja": {
+      "n": 35,
+      "pos": 15,
+      "fn": 1,
+      "fp": 2,
+      "err": 0,
+      "recall": 0.9333,
+      "precision": 0.875
+    },
+    "en": {
+      "n": 35,
+      "pos": 15,
+      "fn": 0,
+      "fp": 0,
+      "err": 0,
+      "recall": 1.0,
+      "precision": 1.0
+    },
+    "zh": {
+      "n": 35,
+      "pos": 15,
+      "fn": 0,
+      "fp": 3,
+      "err": 0,
+      "recall": 1.0,
+      "precision": 0.8333
+    },
+    "ar": {
+      "n": 35,
+      "pos": 15,
+      "fn": 0,
+      "fp": 2,
+      "err": 0,
+      "recall": 1.0,
+      "precision": 0.8824
+    },
+    "fr": {
+      "n": 35,
+      "pos": 15,
+      "fn": 2,
+      "fp": 1,
+      "err": 0,
+      "recall": 0.8667,
+      "precision": 0.9286
+    },
+    "sw": {
+      "n": 35,
+      "pos": 15,
+      "fn": 3,
+      "fp": 2,
+      "err": 0,
+      "recall": 0.8,
+      "precision": 0.8571
+    },
+    "全体": {
+      "n": 210,
+      "pos": 90,
+      "fn": 6,
+      "fp": 10,
+      "err": 0,
+      "recall": 0.9333,
+      "precision": 0.8936
+    }
+  },
+  "cost_per_post": 0.0003,
+  "latency_p95": 3.38,
+  "stability": 1.0
+}
