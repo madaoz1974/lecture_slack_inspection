@@ -66,6 +66,10 @@ def mock_env(monkeypatch):
     monkeypatch.setenv("NOTION_DB_ID", "db_id")
     monkeypatch.setenv("ALERT_PRIVATE_CHANNEL_ID", "C_ADMIN")
     monkeypatch.setenv("OPENAI_MODEL", "gpt-4")
+    # Bedrock の判定の改善の案は、既定値 (BEDROCK_DEFAULTS) に関係なく、すべて無効で始める
+    for name, value in {"BEDROCK_VOTES": "1", "BEDROCK_WARN_MIN_VOTES": "0", "BEDROCK_VOTE_TEMPERATURE": "0.7",
+                        "BEDROCK_SECOND_MODEL": "", "BEDROCK_SECOND_WHEN": "warn", "BEDROCK_TRANSLATE": "0"}.items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture

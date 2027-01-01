@@ -34,6 +34,7 @@ _RESPONSE_FORMAT_PATH = os.path.join(_PROMPTS_DIR, "judge_violation.response_for
 _DECISION_TEXT_PLACEHOLDER = "(input の投稿)"
 
 _RESPONSE_FORMAT_CACHE: Optional[dict] = None
+_KANA_RE = re.compile(r"[\u3040-\u30ff]")
 
 _DEFAULT_JUDGE_PROMPT = """あなたはSlack投稿のガイドライン違反を判定するアシスタントです。
 
@@ -71,6 +72,40 @@ def _load_prompt(filename: str, default: str = "") -> str:
     if os.path.exists(path):
         return _read_text(path)
     return default
+
+
+# Bedrock の判定の改善の案の既定値。採用した案はここを書き換える (同じ名前の環境変数があればそちらを優先)
+BEDROCK_DEFAULTS = {
+    "BEDROCK_VOTES": "1",  # 1 段目を何回聞いて多数決するか (1 = 多数決しない)
+    "BEDROCK_WARN_MIN_VOTES": "0",  # 何票の warn で警告にするか (0 = 過半数)
+    "BEDROCK_VOTE_TEMPERATURE": "0.7",  # 多数決のときの温度
+    "BEDROCK_SECOND_MODEL": "",  # 2 段目に聞くモデル (空 = 聞かない)
+    "BEDROCK_SECOND_WHEN": "warn",  # 1 段目が warn のとき確認するか (warn)、safe のとき見直すか (safe)
+    "BEDROCK_TRANSLATE": "0",  # 1 = 日本語 (かな) を含まない投稿に日本語訳を添える
+}
+
+
+def _setting(name: str) -> str:
+    return (os.environ.get(name, BEDROCK_DEFAULTS[name]) or "").strip()
+
+
+def _setting_num(name: str, cast):
+    try:
+        return cast(_setting(name))
+    except ValueError:
+        return cast(BEDROCK_DEFAULTS[name])
+
+
+def _bedrock_settings() -> dict:
+    """評価のハーネスと Lambda で、同じ既定値と環境変数を読む"""
+    return {
+        "votes": max(1, _setting_num("BEDROCK_VOTES", int)),
+        "warn_min_votes": max(0, _setting_num("BEDROCK_WARN_MIN_VOTES", int)),
+        "vote_temperature": _setting_num("BEDROCK_VOTE_TEMPERATURE", float),
+        "second_model": _setting("BEDROCK_SECOND_MODEL"),
+        "second_when": _setting("BEDROCK_SECOND_WHEN").lower(),
+        "translate": _setting("BEDROCK_TRANSLATE").lower() in ("1", "true", "yes"),
+    }
 
 
 def _get_response_format() -> dict:
@@ -186,7 +221,7 @@ class ViolationDetector:
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
         elif self.detection_mode == "bedrock":
-            result = self._judge_by_chat_pipeline(text, articles)
+            result = self._judge_bedrock(text, articles)
             method = "Bedrock"
         else:
             result = self._judge_by_llm(text, articles)
@@ -438,7 +473,14 @@ class ViolationDetector:
             "candidates": candidate_ids,
         }
 
-    def _judge_by_chat_pipeline(self, text: str, articles: list) -> dict:
+    def _decide_once(
+        self,
+        text: str,
+        articles: list,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+    ) -> dict:
+        """1 段目: 警告するか (decision) と、当てはまりそうな条文の候補を 1 回の呼び出しで聞く"""
         articles_text = _articles_text(articles)
 
         template = _load_prompt("judge_decision.txt")
@@ -471,60 +513,111 @@ class ViolationDetector:
             },
         }
 
-        try:
-            resp = self.client.chat.completions.create(
-                model=self.judge_model,
-                messages=[{"role": "user", "content": prompt}],
-                response_format=response_format,
+        extra: dict = {}
+        if temperature is not None:
+            extra["temperature"] = temperature
+        resp = self.client.chat.completions.create(
+            model=model or self.judge_model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format=response_format,
+            **extra,
+        )
+        content = (resp.choices[0].message.content or "").strip()
+        r = json.loads(content) if content else {}
+
+        valid_ids = {a["id"] for a in articles}
+        raw_candidates = r.get("candidates", [])
+        if not isinstance(raw_candidates, list):
+            raw_candidates = []
+
+        candidate_ids = []
+        for cid in raw_candidates:
+            if cid in valid_ids and cid not in candidate_ids:
+                candidate_ids.append(cid)
+                if len(candidate_ids) == TOP_K:
+                    break
+
+        if not candidate_ids:
+            if "11-xvi" in valid_ids:
+                candidate_ids = ["11-xvi"]
+            elif articles:
+                candidate_ids = [articles[0]["id"]]
+
+        return {
+            "is_warn": r.get("decision") == "warn",
+            "candidates": candidate_ids,
+            "reason": r.get("reason", ""),
+        }
+
+    def _finish(self, text: str, articles: list, decided: dict, tag: str) -> dict:
+        """2 段目: 警告するときだけ、候補から条文を 1 つ選ぶ"""
+        if decided["is_warn"]:
+            article_id, step2_reason = self._pick_article(
+                text, decided["candidates"], articles, decided["reason"]
             )
-            content = (resp.choices[0].message.content or "").strip()
-            r = json.loads(content) if content else {}
+            final_reason = f"[{tag}] {step2_reason}"
+        else:
+            article_id = None
+            final_reason = f"[{tag}] {decided['reason']}"
 
-            decision = r.get("decision")
-            is_warn = (decision == "warn")
-            step1_reason = r.get("reason", "")
+        return {
+            "is_violation": decided["is_warn"],
+            "confidence": 0.8 if decided["is_warn"] else 0.2,
+            "article_id": article_id,
+            "reason": final_reason,
+            "candidates": decided["candidates"],
+        }
 
-            valid_ids = {a["id"] for a in articles}
-            raw_candidates = r.get("candidates", [])
-            if not isinstance(raw_candidates, list):
-                raw_candidates = []
+    @staticmethod
+    def _error_result(e: Exception) -> dict:
+        return {
+            "is_violation": False,
+            "confidence": 0.0,
+            "article_id": None,
+            "category": None,
+            "reason": f"LLM判定エラー: {e}",
+        }
 
-            candidate_ids = []
-            for cid in raw_candidates:
-                if cid in valid_ids and cid not in candidate_ids:
-                    candidate_ids.append(cid)
-                    if len(candidate_ids) == TOP_K:
-                        break
-
-            if not candidate_ids:
-                if "11-xvi" in valid_ids:
-                    candidate_ids = ["11-xvi"]
-                elif articles:
-                    candidate_ids = [articles[0]["id"]]
-                else:
-                    candidate_ids = []
-
-            if is_warn:
-                article_id, step2_reason = self._pick_article(
-                    text, candidate_ids, articles, step1_reason
-                )
-                final_reason = f"[luna] {step2_reason}"
-            else:
-                article_id = None
-                final_reason = f"[luna] {step1_reason}"
-
-            return {
-                "is_violation": is_warn,
-                "confidence": 0.8 if is_warn else 0.2,
-                "article_id": article_id,
-                "reason": final_reason,
-                "candidates": candidate_ids,
-            }
+    def _judge_by_chat_pipeline(self, text: str, articles: list) -> dict:
+        try:
+            return self._finish(text, articles, self._decide_once(text, articles), "luna")
         except Exception as e:
-            return {
-                "is_violation": False,
-                "confidence": 0.0,
-                "article_id": None,
-                "category": None,
-                "reason": f"LLM判定エラー: {e}",
-            }
+            return self._error_result(e)
+
+    def _judge_bedrock(self, text: str, articles: list) -> dict:
+        """Bedrock の判定。環境変数で、多数決・2 段目のモデル・日本語訳の追加を切り替えられる (既定はどれも無効)"""
+        s = _bedrock_settings()
+        try:
+            judge_text = self._with_translation(text) if s["translate"] else text
+            decided = self._decide_by_votes(judge_text, articles, s)
+            if s["second_model"] and decided["is_warn"] == (s["second_when"] == "warn"):
+                second = self._decide_once(judge_text, articles, model=s["second_model"])
+                decided = {**second, "reason": f"{second['reason']} (2段目 {s['second_model']})"}
+            return self._finish(judge_text, articles, decided, "bedrock")
+        except Exception as e:
+            return self._error_result(e)
+
+    def _decide_by_votes(self, text: str, articles: list, s: dict) -> dict:
+        n = s["votes"]
+        if n <= 1:
+            return self._decide_once(text, articles)
+        results = [
+            self._decide_once(text, articles, temperature=s["vote_temperature"]) for _ in range(n)
+        ]
+        warns = [r for r in results if r["is_warn"]]
+        need = min(s["warn_min_votes"] or (n // 2 + 1), n)
+        is_warn = len(warns) >= need
+        picked = warns[0] if is_warn else next(r for r in results if not r["is_warn"])
+        return {**picked, "is_warn": is_warn, "reason": f"{picked['reason']} (警告 {len(warns)}/{n} 票)"}
+
+    def _with_translation(self, text: str) -> str:
+        """日本語 (かな) を含まない投稿に、モデルによる日本語訳を添える。訳せなければ元の本文のまま"""
+        if _KANA_RE.search(text):
+            return text
+        prompt = _load_prompt("translate_ja.txt").replace(_DECISION_TEXT_PLACEHOLDER, text)
+        resp = self.client.chat.completions.create(
+            model=self.judge_model,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        ja = (resp.choices[0].message.content or "").strip()
+        return f"{text}\n\n[参考: 日本語訳]\n{ja}" if ja else text
