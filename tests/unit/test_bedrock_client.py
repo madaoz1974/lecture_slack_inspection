@@ -93,3 +93,15 @@ def test_api_error_propagates_to_caller():
     client, _ = _client(err)
     with pytest.raises(ClientError):
         client.chat.completions.create(model="m", messages=[{"role": "user", "content": "x"}])
+
+
+def test_temperature_can_be_set_per_call():
+    client, runtime = _client(_resp([{"text": "ok"}]))
+
+    client.chat.completions.create(
+        model="apac.amazon.nova-lite-v1:0",
+        messages=[{"role": "user", "content": "投稿"}],
+        temperature=0.7,
+    )
+
+    assert runtime.converse.call_args.kwargs["inferenceConfig"]["temperature"] == 0.7

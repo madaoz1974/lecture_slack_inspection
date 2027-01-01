@@ -40,7 +40,15 @@ class BedrockChatClient:
         self.api_key = None  # 評価のハーネス（RecordingClient）が参照する属性
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
-    def _create(self, *, model: str, messages: list[dict], response_format: Optional[dict] = None, **_: Any):
+    def _create(
+        self,
+        *,
+        model: str,
+        messages: list[dict],
+        response_format: Optional[dict] = None,
+        temperature: Optional[float] = None,
+        **_: Any,
+    ):
         system = [{"text": m["content"]} for m in messages if m.get("role") == "system"]
         conversation = [
             {"role": m["role"], "content": [{"text": m["content"]}]}
@@ -50,7 +58,10 @@ class BedrockChatClient:
         kwargs: dict[str, Any] = {
             "modelId": model,
             "messages": conversation,
-            "inferenceConfig": {"temperature": self.temperature, "maxTokens": self.max_tokens},
+            "inferenceConfig": {
+                "temperature": self.temperature if temperature is None else temperature,
+                "maxTokens": self.max_tokens,
+            },
         }
         if system:
             kwargs["system"] = system
